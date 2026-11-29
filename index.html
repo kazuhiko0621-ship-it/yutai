@@ -1116,8 +1116,13 @@ function renderMasterList(){
       </div>`;
     }
   }
+  html += `<div style="text-align:center; margin:18px 0 4px; font-size:12px; color:var(--muted);">ログイン中：${esc(authEmail)}　<button type="button" class="copybtn" id="logout-btn">ログアウト</button></div>`;
   html += `<div style="height:60px;"></div>`;
   app.innerHTML = html;
+  $("#logout-btn").onclick = async () => {
+    if(!confirm("ログアウトしますか？（次に開くときはメールアドレスとパスワードが必要です）")) return;
+    await sb.auth.signOut(); location.reload();
+  };
   const qEl = $("#mf-q");
   qEl.oninput = e => {
     masterQuery = e.target.value;
@@ -1783,6 +1788,58 @@ $("#nav-bycode").onclick = () => { if(confirmLeaveDetail()) renderByCode(); };
 $("#nav-log").onclick = () => { if(confirmLeaveDetail()) renderLog(); };
 $("#nav-master").onclick = () => { if(confirmLeaveDetail()) renderMasterList(); };
 
+/* ---------------- ログイン ---------------- */
+let authEmail = "";
+const LOGIN_EMAIL = "kazuhiko.0621@gmail.com";
+function renderLogin(msg = "", isErr = false){
+  document.querySelector("nav")?.style.setProperty("display", "none");
+  app.innerHTML = `<div class="card" style="margin-top:24px;">
+    <h2>ログイン</h2>
+    <p style="font-size:13px; color:var(--muted); margin:0 0 12px;">この端末で初めて開くときだけ必要です。次回からは自動でログインします。</p>
+    ${msg ? `<div class="${isErr ? "err" : "empty"}" style="text-align:left;">${msg}</div>` : ""}
+    <div class="field"><label>メールアドレス</label><input type="text" id="lg-email" value="${esc(LOGIN_EMAIL)}" autocomplete="username" inputmode="email"></div>
+    <div class="field"><label>パスワード</label><input type="password" id="lg-pass" autocomplete="current-password"></div>
+    <div class="btn-row"><button class="btn primary" id="lg-in">ログイン</button></div>
+    <details style="margin-top:14px; font-size:13px;"><summary>はじめて使う（アカウント登録）</summary>
+      <p style="color:var(--muted);">上の欄にメールアドレスと、新しく決めたパスワード（8文字以上）を入れて登録してください。確認メールが届くので、メール内のリンクを開いてから「ログイン」を押します。</p>
+      <div class="btn-row"><button class="btn" id="lg-up">登録する</button></div>
+    </details>
+    <p style="margin-top:12px; font-size:13px;"><a href="#" id="lg-reset">パスワードを忘れた場合</a></p>
+  </div>`;
+  const val = () => [$("#lg-email").value.trim(), $("#lg-pass").value];
+  $("#lg-in").onclick = async () => {
+    const [email, password] = val();
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if(error) return renderLogin(error.message.includes("confirm") ? "確認メールのリンクをまだ開いていないようです。" : "メールアドレスかパスワードが違います。", true);
+    location.reload();
+  };
+  $("#lg-pass").onkeydown = e => { if(e.key === "Enter") $("#lg-in").click(); };
+  $("#lg-up").onclick = async () => {
+    const [email, password] = val();
+    if(password.length < 8) return renderLogin("パスワードは8文字以上にしてください。", true);
+    const { error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+    if(error) return renderLogin(esc(error.message), true);
+    renderLogin("確認メールを送りました。メール内のリンクを開いたあと、ここでログインしてください。");
+  };
+  $("#lg-reset").onclick = async e => {
+    e.preventDefault();
+    const [email] = val();
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    renderLogin(error ? esc(error.message) : "パスワード再設定のメールを送りました。メール内のリンクから開くと、新しいパスワードを設定できます。", !!error);
+  };
+}
+// パスワード再設定メールから開いたとき
+function watchRecovery(){
+  sb.auth.onAuthStateChange(async (ev) => {
+    if(ev !== "PASSWORD_RECOVERY") return;
+    const pw = prompt("新しいパスワード（8文字以上）を入力してください");
+    if(pw && pw.length >= 8){
+      const { error } = await sb.auth.updateUser({ password: pw });
+      alert(error ? "変更できませんでした：" + error.message : "パスワードを変更しました。");
+    }
+  });
+}
+
 /* ---------------- 起動 ---------------- */
 async function boot(){
   if(SUPABASE_URL.includes("YOUR-") || SUPABASE_ANON_KEY.includes("YOUR-")){
@@ -1791,7 +1848,13 @@ async function boot(){
     return;
   }
   try{
-    sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY,
+      { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    // ログイン状態は端末に保存され自動で延長されるので、ログインは端末ごとに初回のみ
+    watchRecovery();
+    const { data: { session } } = await sb.auth.getSession();
+    if(!session){ renderLogin(); return; }
+    authEmail = session.user.email;
     await loadAll();
     await autoGenerate();
     renderList();
