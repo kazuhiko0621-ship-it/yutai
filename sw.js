@@ -1,5 +1,5 @@
 // 優待手帳 Service Worker
-const CACHE = "yutai-v19";
+const CACHE = "yutai-v20";
 const SHELL = [
   "./",
   "./index.html",
